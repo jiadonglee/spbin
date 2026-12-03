@@ -9,6 +9,14 @@ result = fit(sed, extinction=None, dust_prior=prior)
 print(result["binary"]["extinction_e"])
 ```
 
+**Performance:** Reuse one `EdenhoferPrior()` for all targets in a process so that
+the map is not read and integrated for every fit. With a native Edenhofer map,
+NumPy joint parallax/extinction fits reuse the samples along each target's
+sightline, retaining the native radial interpolation and the distance-dependent
+posterior width. The warm-fit optimisation does not make the initial map load
+cheaper. Do not fix the distance or the dust width solely to speed up a fit if
+your analysis needs their uncertainty.
+
 Install `pip install -e ".[dust]"`. `EdenhoferPrior()` uses
 `dustmaps.edenhofer2023.Edenhofer2023Query(integrated=True, load_samples=True)`.
 The map files must already be in the configured dustmaps data directory.

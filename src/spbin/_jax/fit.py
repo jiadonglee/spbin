@@ -19,7 +19,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..extinction import EdenhoferPrior, extinction_curve
+from ..extinction import EdenhoferPrior, _dust_moments_batch, extinction_curve
 from ..fit import STEP
 from ..fit import neg2_log_likelihood as numpy_neg2_log_likelihood
 from ..model import StellarModel
@@ -236,16 +236,10 @@ def _dust_grid(dust_prior, ra, dec, parallax_mas, parallax_error_mas, z_bounds):
     """Sample the dust prior over the reachable parallax range of one star."""
     z = np.linspace(z_bounds[0], z_bounds[1], DUST_GRID_POINTS)
     parallax = parallax_mas + z * parallax_error_mas
-    mean = np.zeros(len(z))
-    sigma = np.zeros(len(z))
-    fail = np.zeros(len(z))
-    for i, distance in enumerate(1000.0 / parallax):
-        try:
-            mean[i], sigma[i] = dust_prior.moments(ra, dec, distance)
-        except ValueError:
-            fail[i] = 1.0
-            mean[i], sigma[i] = 0.0, 1.0
-    return parallax, mean, sigma, fail
+    mean, sigma = _dust_moments_batch(dust_prior, ra, dec, 1000.0 / parallax)
+    failed = ~np.isfinite(mean) | ~np.isfinite(sigma)
+    return parallax, np.where(failed, 0.0, mean), np.where(failed, 1.0, sigma), failed.astype(float)
+
 
 
 def _grid(cfg, model, dust_mean, dust_sigma, age_prior):

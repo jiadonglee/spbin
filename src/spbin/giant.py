@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import minimize
 
-from .extinction import extinction_curve
+from .extinction import _dust_moments_batch, _native_edenhofer, extinction_curve
 from .fetch import ZERO_JY, TRAINING_SCALE
 from .model import StellarModel, HOT_CHANNELS
 
@@ -450,6 +450,13 @@ def _dust_table(dust_prior, sed, parallax):
     except (KeyError, TypeError, ValueError):
         raise ValueError("dust_prior needs sed.metadata['ra'] and ['dec']") from None
     plx0, sigma = parallax
+    if _native_edenhofer(dust_prior):
+        plx = plx0 + DUST_Z_GRID * sigma
+        distance = np.minimum(np.divide(1000., plx, out=np.full_like(plx, np.inf), where=plx > 0),
+                              MAP_EDGE_PC)
+        mean, width = _dust_moments_batch(dust_prior, ra, dec, np.r_[distance, MAP_EDGE_PC])
+        if np.all(np.isfinite(mean)) and np.all(np.isfinite(width)):
+            return dict(mean=mean[:-1], sigma=width[:-1], edge=mean[-1])
     mean, width = [], []
     for z in DUST_Z_GRID:
         plx = plx0 + z * sigma

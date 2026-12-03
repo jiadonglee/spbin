@@ -8,7 +8,7 @@ import numpy as np
 from scipy.integrate import trapezoid
 from scipy.optimize import minimize
 
-from .extinction import extinction_curve
+from .extinction import _sightline_moments, extinction_curve
 from .model import StellarModel, _bilinear
 from .subdwarf import _planck, _galex_flux, _check_prior
 
@@ -168,6 +168,11 @@ class _Problem:
         self.reference = np.maximum(self.y, np.sqrt(self.variance))
         self.extinction, self.extinction_prior, self.dust = extinction, extinction_prior, dust_prior
         self.parallax, self.fit_parallax = parallax, fit_parallax
+        self.dust_moments = None
+        if dust_prior is not None:
+            ra, dec = sed.metadata["ra"], sed.metadata["dec"]
+            self.dust_moments = (_sightline_moments(dust_prior, ra, dec) if fit_parallax else
+                                 lambda distance: dust_prior.moments(ra, dec, distance))
         self.priors = (wd_prior, companion_prior)
         self.galex_upper_limits = {}
         self.curve = extinction_curve(model.wavelength_um)
@@ -312,7 +317,7 @@ class _Hypothesis:
         if p.extinction_prior is not None:
             penalty += ((e - p.extinction_prior[0]) / p.extinction_prior[1])**2
         if p.dust is not None:
-            mean, sigma = p.dust.moments(p.sed.metadata["ra"], p.sed.metadata["dec"], 1000 / parallax)
+            mean, sigma = p.dust_moments(1000 / parallax)
             penalty += p.dust.penalty(e, mean, sigma)
         for comp, priors in zip((wd, dwarf), p.priors):
             if comp is not None:
@@ -331,8 +336,7 @@ class _Hypothesis:
         base = dict(t=np.log(15000.), m=.6, g=8., r=np.log(.013), primary=np.log(.8), age=np.log(5.),
                     feh=0., q=.6, e=self.p.extinction_prior[0] if self.p.extinction_prior is not None else .01, z=0.)
         if self.p.dust is not None:
-            base["e"] = self.p.dust.moments(self.p.sed.metadata["ra"], self.p.sed.metadata["dec"],
-                                            1000 / self.p.parallax[0])[0]
+            base["e"] = self.p.dust_moments(1000 / self.p.parallax[0])[0]
         if "feh" in self.p.priors[1]:
             base["feh"] = np.clip(self.p.priors[1]["feh"][0], -1., .5)
         temperatures = [8000, 11000, 15000, 22000, 35000, 60000] if "t" in self.names else [15000]
