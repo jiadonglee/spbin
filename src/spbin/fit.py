@@ -6,7 +6,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from .model import StellarModel
-from .extinction import EdenhoferPrior, extinction_curve
+from .extinction import EdenhoferPrior, _sightline_moments, extinction_curve
 
 # Initial Nelder-Mead step of each fitted parameter.
 STEP = {"ln_m1": 0.05, "ln_age": 0.2, "feh": 0.1, "q": 0.1, "parallax_z": 0.5,
@@ -92,9 +92,14 @@ def fit(sed, kind="both", *, model=None, age_gyr=5.0, feh=0.0, q=None,
     low_mass, high_mass = model.mass_range
     low_age, high_age = model.age_range_gyr
 
+    if dust_prior is not None:
+        ra, dec = sed.metadata["ra"], sed.metadata["dec"]
+        query_dust = (_sightline_moments(dust_prior, ra, dec) if parallax_free else
+                      lambda distance: dust_prior.moments(ra, dec, distance))
+
     @lru_cache(maxsize=256)
     def dust_moments(parallax):
-        return dust_prior.moments(sed.metadata["ra"], sed.metadata["dec"], 1000 / parallax)
+        return query_dust(1000 / parallax)
 
     if dust_prior is not None:
         dust_mean, dust_sigma = dust_moments(sed.parallax_mas)

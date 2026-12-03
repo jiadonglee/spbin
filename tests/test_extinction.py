@@ -147,3 +147,37 @@ def test_dustmaps_integrates_posterior_samples(tmp_path):
     assert sigma == pytest.approx(expected.std())
     with pytest.raises(ValueError, match="no support"):
         prior.moments(30, -10, 250)
+
+
+def test_native_sightline_keeps_posterior_moments_and_map_support(tmp_path):
+    pytest.importorskip("dustmaps")
+    from astropy.io import fits
+    from dustmaps.edenhofer2023 import Edenhofer2023Query
+
+    from spbin.extinction import _dust_moments_batch, _sightline_moments
+
+    rng = np.random.default_rng(42)
+    edges = np.geomspace(60, 400, 8)
+    centers = np.sqrt(edges[:-1] * edges[1:])
+    # Non-separable: samples have different gradients along the sightline.
+    densities = rng.lognormal(-7, .5, (5, len(centers), 48)).astype("float32")
+    primary = fits.PrimaryHDU(densities)
+    primary.header.update(NSIDE=2, ORDERING="NESTED")
+    def table(name, arr):
+        return fits.BinTableHDU.from_columns([fits.Column(name=name, format="D", array=arr)])
+    path = tmp_path / "varying.fits"
+    fits.HDUList([primary, table("radial pixel centers", centers),
+                 table("radial pixel boundaries", edges)]).writeto(path)
+    dust = EdenhoferPrior(Edenhofer2023Query(str(path), integrated=True, load_samples=True))
+    for ra, dec in [(30., -10.), (359.9, 80.)]:
+        los = _sightline_moments(dust, ra, dec)
+        ds = np.r_[np.linspace(centers[0] + .1, centers[-1] - .1, 50), centers[1:-1]]
+        exact = np.array([dust.moments(ra, dec, r) for r in ds])
+        np.testing.assert_allclose([los(r) for r in ds], exact, rtol=2e-12)
+        mean, sigma = _dust_moments_batch(dust, ra, dec, np.r_[ds, 50, 450])
+        np.testing.assert_allclose(np.column_stack([mean[:-2], sigma[:-2]]), exact, rtol=2e-12)
+        assert np.all(np.isnan(mean[-2:])) and np.all(np.isnan(sigma[-2:]))
+        with pytest.raises(ValueError, match="no support"):
+            los(450)
+    fixed = EdenhoferPrior(dust.query, sigma=.02)
+    assert _sightline_moments(fixed, 30., -10.)(100.) == pytest.approx(fixed.moments(30., -10., 100.))
